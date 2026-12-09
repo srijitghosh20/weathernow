@@ -90,7 +90,7 @@ This guide walks you through deploying **WeatherNow** using only the **AWS Manag
 2. Enter a globally unique bucket name (for example `weathernow-frontend-yourname`).
 3. Keep **Block all public access** **checked** (CloudFront will read the bucket securely via Origin Access Control).
 4. Click **Create bucket**.
-5. Open the bucket -> click **Upload** -> **Add files** and upload only these 7 frontend files:
+5. Open the bucket -> click **Upload** -> **Add files** and upload only these 8 frontend files:
    - `index.html`
    - `style.css`
    - `script.js`
@@ -98,7 +98,8 @@ This guide walks you through deploying **WeatherNow** using only the **AWS Manag
    - `privacy.html`
    - `terms.html`
    - `favicon.svg`
-   *(Do **not** upload `lambda_function.py`, `lambda_function.zip`, `lamda.py.txt`, `README.md`, or `DEPLOYMENT.md` to the website bucket.)*
+   - `favicon.ico`
+   *(Do **not** upload `lambda_function.py`, `lambda_function.zip`, `lamda.py.txt`, `local_server.py`, `README.md`, `RUN_LOCALLY.md`, or `DEPLOYMENT.md` to the website bucket.)*
 
 ---
 

@@ -1,11 +1,12 @@
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
 
 # ==========================================
 # CONFIGURATION
@@ -16,6 +17,7 @@ ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "*").strip()
 
 CURRENT_URL = "https://api.openweathermap.org/data/2.5/weather"
 FORECAST_URL = "https://api.openweathermap.org/data/2.5/forecast"
+GEO_URL = "https://api.openweathermap.org/geo/1.0/direct"
 
 CITY_PATTERN = re.compile(r"^[\w\s,.'-]{1,80}$", re.UNICODE)
 
@@ -83,7 +85,7 @@ def fetch_api(url):
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=12) as response:
+        with urllib.request.urlopen(request, timeout=10) as response:
             return json.loads(response.read().decode("utf-8"))
 
     except urllib.error.HTTPError as error:
@@ -102,6 +104,26 @@ def fetch_api(url):
     except urllib.error.URLError as error:
         print("Connection error:", error.reason)
         raise RuntimeError("Weather API unavailable")
+
+
+def geocode_place(query):
+    """Resolve smaller towns, localities, or ambiguous place names via OpenWeatherMap Geocoding."""
+    params = urllib.parse.urlencode({
+        "q": query,
+        "limit": 1,
+        "appid": API_KEY,
+    })
+    matches = fetch_api(f"{GEO_URL}?{params}")
+    if not isinstance(matches, list) or not matches:
+        raise ValueError("CITY_NOT_FOUND")
+    top = matches[0]
+    return {
+        "lat": float(top["lat"]),
+        "lon": float(top["lon"]),
+        "name": top.get("name") or query,
+        "state": top.get("state") or "",
+        "country": top.get("country") or "",
+    }
 
 
 # ==========================================
@@ -170,7 +192,6 @@ def build_alerts(forecast_items, current_timestamp, timezone_offset):
 
     items = []
 
-    # 1. Heavy rain check (3-hour slot & rolling 24-hour / 8-slot window)
     rain_mm = [float(slot.get("rain", {}).get("3h", 0.0) or 0.0) for slot in window]
     pops = [round(float(slot.get("pop", 0.0) or 0.0) * 100) for slot in window]
 
@@ -211,7 +232,6 @@ def build_alerts(forecast_items, current_timestamp, timezone_offset):
             ),
         })
 
-    # 2. Thunderstorm check (OpenWeatherMap condition IDs 200-299)
     storm_indices = [
         idx for idx, slot in enumerate(window)
         if 200 <= int(slot.get("weather", [{}])[0].get("id", 800)) < 300
@@ -235,7 +255,6 @@ def build_alerts(forecast_items, current_timestamp, timezone_offset):
             ),
         })
 
-    # 3. Strong wind gust check
     gusts_kmh = [
         float(slot.get("wind", {}).get("gust") or slot.get("wind", {}).get("speed") or 0.0) * 3.6
         for slot in window
@@ -278,8 +297,8 @@ def interpolate_temp(forecast_items, target_timestamp):
             after = item
             break
 
-    if before and after and after["dt"] > before["dt"]:
-        ratio = (target_timestamp - before["dt"]) / (after["dt"] - before["dt"])
+    if before and after and int(after["dt"]) > int(before["dt"]):
+        ratio = (target_timestamp - int(before["dt"])) / (int(after["dt"]) - int(before["dt"]))
         t0 = float(before["main"]["temp"])
         t1 = float(after["main"]["temp"])
         return t0 + (t1 - t0) * ratio, before
@@ -288,16 +307,33 @@ def interpolate_temp(forecast_items, target_timestamp):
     return float(nearest["main"]["temp"]), nearest
 
 
-def get_weather(city):
-    """Fetch current conditions and 5-day forecast from OpenWeatherMap and normalize JSON."""
-    params = urllib.parse.urlencode({
-        "q": city,
-        "appid": API_KEY,
-        "units": "metric",
-    })
+def fetch_weather_pair(query_dict):
+    """Fetch current weather and 5-day forecast concurrently."""
+    params = urllib.parse.urlencode({**query_dict, "appid": API_KEY, "units": "metric"})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        current_future = pool.submit(fetch_api, f"{CURRENT_URL}?{params}")
+        forecast_future = pool.submit(fetch_api, f"{FORECAST_URL}?{params}")
+        return current_future.result(), forecast_future.result()
 
-    current_data = fetch_api(f"{CURRENT_URL}?{params}")
-    forecast_data = fetch_api(f"{FORECAST_URL}?{params}")
+
+def get_weather(city=None, lat=None, lon=None):
+    """Fetch current conditions and 5-day forecast by city/place name or coordinates."""
+    geo_meta = None
+
+    if lat is not None and lon is not None:
+        current_data, forecast_data = fetch_weather_pair({"lat": lat, "lon": lon})
+    else:
+        try:
+            current_data, forecast_data = fetch_weather_pair({"q": city})
+        except ValueError as err:
+            if str(err) != "CITY_NOT_FOUND":
+                raise
+            # Fallback to OpenWeatherMap Geocoding so smaller towns and localities resolve cleanly
+            geo_meta = geocode_place(city)
+            current_data, forecast_data = fetch_weather_pair({
+                "lat": geo_meta["lat"],
+                "lon": geo_meta["lon"],
+            })
 
     current = current_data["main"]
     wind = current_data.get("wind", {})
@@ -305,13 +341,15 @@ def get_weather(city):
     system = current_data.get("sys", {})
     coord = current_data.get("coord", {})
 
-    city_name = current_data.get("name", city)
-    country = system.get("country", "")
+    city_name = (geo_meta["name"] if geo_meta else None) or current_data.get("name") or city or "Selected location"
+    country_code = (geo_meta["country"] if geo_meta else None) or system.get("country", "")
+    state_name = geo_meta["state"] if geo_meta else ""
+    country_label = f"{state_name}, {country_code}".strip(", ") if state_name else country_code
+
     timezone_offset = int(current_data.get("timezone", 0))
     current_timestamp = int(current_data["dt"])
     local_now = get_local_time(current_timestamp, timezone_offset)
 
-    # Sunrise & sunset (may be omitted in polar night / midnight sun)
     sunrise = None
     sunset = None
     sunrise_minutes = None
@@ -332,9 +370,8 @@ def get_weather(city):
         "humidity": int(current["humidity"]),
         "windKmh": round(float(wind.get("speed", 0)) * 3.6),
         "windDeg": int(wind.get("deg", 0)),
-        "visibilityKm": round(float(current_data.get("visibility", 0)) / 1000, 1),
+        "visibilityKm": round(float(current_data["visibility"]) / 1000, 1) if "visibility" in current_data else None,
         "pressureHpa": int(current["pressure"]),
-        # OpenWeatherMap /data/2.5/weather does not include UV index
         "uv": None,
     }
 
@@ -396,7 +433,7 @@ def get_weather(city):
 
     return {
         "city": city_name,
-        "country": country,
+        "country": country_label,
         "coord": {
             "lat": coord.get("lat"),
             "lon": coord.get("lon"),
@@ -441,20 +478,32 @@ def lambda_handler(event, context):
 
     query_params = event.get("queryStringParameters") or {}
     city = (query_params.get("city") or "").strip()
+    lat_raw = query_params.get("lat")
+    lon_raw = query_params.get("lon")
 
-    if not city:
-        return json_response(400, {"error": "Please enter a city name."}, event=event)
-
-    if not CITY_PATTERN.match(city):
-        return json_response(400, {"error": "Please enter a valid city name."}, event=event)
+    lat = None
+    lon = None
+    if lat_raw is not None and lon_raw is not None:
+        try:
+            lat = float(lat_raw)
+            lon = float(lon_raw)
+        except (TypeError, ValueError):
+            return json_response(400, {"error": "Invalid coordinates."}, event=event)
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            return json_response(400, {"error": "Coordinates out of range."}, event=event)
+    else:
+        if not city:
+            return json_response(400, {"error": "Please enter a city or place name."}, event=event)
+        if not CITY_PATTERN.match(city):
+            return json_response(400, {"error": "Please enter a valid city or place name."}, event=event)
 
     try:
-        result = get_weather(city)
+        result = get_weather(city=city, lat=lat, lon=lon)
         return json_response(200, result, event=event, cache_control="public, max-age=180")
 
     except ValueError as error:
         if str(error) == "CITY_NOT_FOUND":
-            return json_response(404, {"error": "City not found. Please check the spelling."}, event=event)
+            return json_response(404, {"error": "Place not found. Check the spelling or include a country code."}, event=event)
         return json_response(400, {"error": "Invalid weather request."}, event=event)
 
     except Exception as error:

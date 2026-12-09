@@ -204,6 +204,13 @@ body {
 .footer-link { display: inline-block; padding: .35rem 0; font-size: .9rem; text-align: left; color: var(--mist); cursor: pointer; transition: color .2s; }
 .footer-link:hover { color: var(--cyan); }
 @media (min-width: 1024px) { .footer-grid { grid-template-columns: 1.4fr 1fr 1fr 1fr; } }
+.site-footer { padding-bottom: 4.5rem; }
+.recent-row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.locate-button { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.5rem; padding: 0 .95rem; border-radius: .65rem; border: 1px solid rgba(94, 224, 240, .4); background: rgba(94, 224, 240, .1); color: #eef5ff; font-size: .9rem; font-weight: 600; cursor: pointer; transition: background-color .2s, border-color .2s; }
+.locate-button:hover { background: rgba(94, 224, 240, .18); border-color: var(--cyan); }
+.locate-button:disabled { opacity: .6; cursor: default; }
+.locate-button svg { width: 1.05rem; height: 1.05rem; color: var(--cyan); flex: none; }
+
 
 /* ---------- Loading and entrance motion ---------- */
 .dashboard > * { min-width: 0; }

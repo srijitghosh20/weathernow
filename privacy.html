@@ -6,6 +6,7 @@
   <title>Privacy Policy | WeatherNow</title>
   <meta name="description" content="Privacy Policy for WeatherNow, explaining what data is processed when you search for city weather forecasts.">
   <meta name="theme-color" content="#071120">
+  <link rel="icon" href="favicon.ico" sizes="32x32">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -43,7 +44,8 @@
           <h2>2. Information Processed When You Search</h2>
           <ul>
             <li><strong>City search queries:</strong> When you search for a city, the city name you enter is sent to our Amazon API Gateway and AWS Lambda backend, which queries the OpenWeatherMap API and returns current conditions and forecast data.</li>
-            <li><strong>Browser preference storage:</strong> Your selected temperature unit (Celsius or Fahrenheit) is saved locally in your browser using <code>localStorage</code> under the key <code>weathernow-unit</code>. This preference stays on your device and is never sent to our servers.</li>
+            <li><strong>Optional location lookup:</strong> Only if you click "Use my location", your browser asks permission and sends your latitude and longitude to our backend to retrieve local weather. Coordinates are not stored on our servers.</li>
+            <li><strong>Browser preference storage:</strong> Your selected temperature unit (Celsius or Fahrenheit) and recent search names are saved locally in your browser using <code>localStorage</code>. This data stays on your device and is never sent to our servers.</li>
           </ul>
         </section>
 
