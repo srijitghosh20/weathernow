@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Privacy Policy | WeatherNow</title>
+  <meta name="description" content="Privacy Policy for WeatherNow, explaining what data is processed when you search for city weather forecasts.">
+  <meta name="theme-color" content="#071120">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="min-h-screen antialiased">
+  <a href="#main" class="skip-link">Skip to content</a>
+
+  <header class="site-header sticky top-0 z-50 is-scrolled">
+    <nav class="shell flex h-[4.5rem] items-center justify-between gap-3" aria-label="Main">
+      <a href="index.html" class="flex shrink-0 items-center gap-2.5">
+        <img src="favicon.svg" alt="" width="36" height="36" class="h-9 w-9">
+        <span class="text-lg font-bold tracking-tight text-white sm:text-xl">WeatherNow</span>
+      </a>
+      <ul class="flex items-center gap-1">
+        <li><a class="nav-link" href="index.html">Home</a></li>
+        <li><a class="nav-link" href="privacy.html" aria-current="page">Privacy</a></li>
+        <li><a class="nav-link" href="terms.html">Terms</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="main" class="shell legal-shell">
+    <a href="index.html" class="legal-back">Back to WeatherNow</a>
+
+    <article class="legal-card">
+      <h1 class="legal-title">Privacy Policy</h1>
+      <p class="legal-meta">Effective date: December 9, 2026</p>
+
+      <div class="legal-content">
+        <section>
+          <h2>1. Overview</h2>
+          <p>WeatherNow is designed to provide city weather forecasts with minimal data collection. You do not need to create an account, sign in, or submit personal contact details to use this service.</p>
+        </section>
+
+        <section>
+          <h2>2. Information Processed When You Search</h2>
+          <ul>
+            <li><strong>City search queries:</strong> When you search for a city, the city name you enter is sent to our Amazon API Gateway and AWS Lambda backend, which queries the OpenWeatherMap API and returns current conditions and forecast data.</li>
+            <li><strong>Browser preference storage:</strong> Your selected temperature unit (Celsius or Fahrenheit) is saved locally in your browser using <code>localStorage</code> under the key <code>weathernow-unit</code>. This preference stays on your device and is never sent to our servers.</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2>3. Infrastructure and Operational Logs</h2>
+          <p>WeatherNow is hosted on Amazon Web Services (Amazon S3, Amazon CloudFront, Amazon API Gateway, and AWS Lambda). Like most web infrastructure, standard technical request metadata such as IP address, requested URL path, browser user-agent, and timestamp may be processed transiently for content delivery, abuse prevention, and error diagnostics.</p>
+        </section>
+
+        <section>
+          <h2>4. Cookies and Third-Party Tracking</h2>
+          <p>WeatherNow does not set advertising cookies, cross-site tracking scripts, or third-party analytics trackers.</p>
+        </section>
+
+        <section>
+          <h2>5. Third-Party Weather Data Providers</h2>
+          <p>Live weather data is retrieved server-side from OpenWeatherMap. Your browser communicates only with WeatherNow's own endpoint, so your third-party API requests are proxied through our AWS Lambda backend rather than exposing API credentials in the browser.</p>
+        </section>
+
+        <section>
+          <h2>6. Your Choices</h2>
+          <p>You can clear your stored temperature preference at any time by clearing site data or local storage in your browser settings. Please avoid entering sensitive personal information into the city search field.</p>
+        </section>
+
+        <section>
+          <h2>7. Updates to This Policy</h2>
+          <p>We may update this Privacy Policy if the service architecture or applicable legal requirements change. The effective date at the top of this page reflects the latest revision.</p>
+        </section>
+      </div>
+    </article>
+  </main>
+
+  <footer class="border-t border-white/10 bg-black/20">
+    <div class="shell flex flex-wrap items-center justify-between gap-4 py-5 text-sm text-mist">
+      <p>&copy; 2026 WeatherNow. Live weather powered by OpenWeatherMap on AWS.</p>
+      <div class="flex gap-5">
+        <a class="footer-link" href="index.html">Home</a>
+        <a class="footer-link" href="privacy.html">Privacy Policy</a>
+        <a class="footer-link" href="terms.html">Terms and Conditions</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

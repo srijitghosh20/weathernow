@@ -1,0 +1,431 @@
+import json
+import os
+import urllib.request
+import urllib.parse
+import urllib.error
+from datetime import datetime, timedelta, timezone
+from collections import defaultdict, Counter
+
+# ==========================================
+# CONFIGURATION
+# ==========================================
+
+API_KEY = os.environ.get("OPENWEATHER_API_KEY")
+
+CURRENT_URL = "https://api.openweathermap.org/data/2.5/weather"
+FORECAST_URL = "https://api.openweathermap.org/data/2.5/forecast"
+
+HEADERS = {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Methods": "GET,OPTIONS"
+}
+
+
+# ==========================================
+# API REQUEST
+# ==========================================
+
+def fetch_api(url):
+
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "WeatherNow/1.0"}
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    except urllib.error.HTTPError as error:
+        details = error.read().decode("utf-8", errors="replace")
+        print("OpenWeatherMap HTTP error:", error.code, details[:300])
+
+        if error.code == 404:
+            raise ValueError("CITY_NOT_FOUND")
+
+        raise RuntimeError("Weather API request failed")
+
+    except urllib.error.URLError as error:
+        print("Connection error:", error.reason)
+        raise RuntimeError("Weather API unavailable")
+
+
+# ==========================================
+# WEATHER CONDITION MAPPING
+# ==========================================
+
+def get_condition(weather):
+
+    weather_id = int(weather.get("id", 800))
+
+    if 200 <= weather_id < 600:
+        return "rain"
+
+    elif 600 <= weather_id < 700:
+        return "cloudy"
+
+    elif 700 <= weather_id < 800:
+        return "haze"
+
+    elif weather_id == 800:
+        return "clear"
+
+    elif weather_id > 800:
+        return "partly" if weather_id <= 802 else "cloudy"
+
+    return "cloudy"
+
+
+# ==========================================
+# LOCAL TIME
+# ==========================================
+
+def get_local_time(timestamp, offset):
+
+    return datetime.fromtimestamp(
+        timestamp + offset,
+        tz=timezone.utc
+    )
+
+
+# ==========================================
+# MAIN WEATHER FUNCTION
+# ==========================================
+
+def get_weather(city):
+
+    # API PARAMETERS
+    params = urllib.parse.urlencode({
+        "q": city,
+        "appid": API_KEY,
+        "units": "metric"
+    })
+
+    # ======================================
+    # CURRENT WEATHER
+    # ======================================
+
+    current_data = fetch_api(
+        f"{CURRENT_URL}?{params}"
+    )
+
+    # ======================================
+    # FIVE DAY FORECAST
+    # ======================================
+
+    forecast_data = fetch_api(
+        f"{FORECAST_URL}?{params}"
+    )
+
+    current = current_data["main"]
+    wind = current_data.get("wind", {})
+    weather = current_data["weather"][0]
+    system = current_data.get("sys", {})
+
+    city_name = current_data.get("name", city)
+    country = system.get("country", "")
+
+    timezone_offset = int(
+        current_data.get("timezone", 0)
+    )
+
+    current_timestamp = int(current_data["dt"])
+
+    # ======================================
+    # SUNRISE AND SUNSET
+    # ======================================
+
+    sunrise = get_local_time(
+        system["sunrise"],
+        timezone_offset
+    ).strftime("%H:%M")
+
+    sunset = get_local_time(
+        system["sunset"],
+        timezone_offset
+    ).strftime("%H:%M")
+
+    # ======================================
+    # CURRENT WEATHER DETAILS
+    # ======================================
+
+    current_weather = {
+
+        "temp": round(current["temp"]),
+
+        "feelsLike": round(
+            current["feels_like"]
+        ),
+
+        "condition": get_condition(weather),
+
+        "humidity": current["humidity"],
+
+        "windKmh": round(
+            wind.get("speed", 0) * 3.6
+        ),
+
+        "windDeg": wind.get("deg", 0),
+
+        "visibilityKm": round(
+            current_data.get("visibility", 0) / 1000,
+            1
+        ),
+
+        "pressureHpa": current["pressure"],
+
+        # UV data is not included in this API endpoint.
+        "uv": 0
+    }
+
+    # ======================================
+    # GROUP FORECAST BY DATE
+    # ======================================
+
+    forecast_items = forecast_data.get("list", [])
+
+    if not forecast_items:
+        raise RuntimeError("Forecast data unavailable")
+
+    grouped_forecast = defaultdict(list)
+
+    for item in forecast_items:
+
+        local_date = get_local_time(
+            item["dt"],
+            timezone_offset
+        ).date()
+
+        grouped_forecast[local_date].append(item)
+
+    today = get_local_time(
+        current_timestamp,
+        timezone_offset
+    ).date()
+
+    # ======================================
+    # FIVE DAY WEATHER DATA
+    # Frontend format:
+    # [condition, high, low, rainChance]
+    # ======================================
+
+    days = []
+
+    for day_index in range(5):
+
+        target_date = today + timedelta(
+            days=day_index
+        )
+
+        entries = grouped_forecast.get(
+            target_date, []
+        )
+
+        if not entries:
+            continue
+
+        temperatures = [
+            item["main"]["temp"]
+            for item in entries
+        ]
+
+        conditions = [
+            get_condition(item["weather"][0])
+            for item in entries
+        ]
+
+        rain_chances = [
+            item.get("pop", 0) * 100
+            for item in entries
+        ]
+
+        main_condition = Counter(
+            conditions
+        ).most_common(1)[0][0]
+
+        high = round(max(temperatures))
+        low = round(min(temperatures))
+        rain = round(max(rain_chances))
+
+        days.append([
+            main_condition,
+            high,
+            low,
+            rain
+        ])
+
+    # ======================================
+    # HOURLY WEATHER
+    # Frontend requires 25 points.
+    # OpenWeatherMap provides 3-hour intervals.
+    # ======================================
+
+    hourly = []
+
+    for hour_index in range(25):
+
+        target_timestamp = (
+            current_timestamp + hour_index * 3600
+        )
+
+        nearest = min(
+            forecast_items,
+            key=lambda item: abs(
+                item["dt"] - target_timestamp
+            )
+        )
+
+        local_dt = get_local_time(
+            target_timestamp,
+            timezone_offset
+        )
+
+        if hour_index == 0:
+
+            temperature = current["temp"]
+            condition = get_condition(weather)
+
+        else:
+
+            temperature = nearest["main"]["temp"]
+
+            condition = get_condition(
+                nearest["weather"][0]
+            )
+
+        hour = local_dt.hour
+
+        hourly.append({
+
+            "hour": hour,
+
+            "isNow": hour_index == 0,
+
+            "temp": round(temperature, 1),
+
+            "condition": condition,
+
+            "isNight": hour < 6 or hour >= 18
+
+        })
+
+    # ======================================
+    # FINAL JSON RESPONSE
+    # ======================================
+
+    return {
+
+        "city": city_name,
+
+        "country": country,
+
+        "current": current_weather,
+
+        "sunrise": sunrise,
+
+        "sunset": sunset,
+
+        "days": days,
+
+        "hourly": hourly,
+
+        "observedAt": get_local_time(
+            current_timestamp,
+            timezone_offset
+        ).strftime("%Y-%m-%d %H:%M"),
+
+        "dataSource": "OpenWeatherMap"
+
+    }
+
+
+# ==========================================
+# AWS LAMBDA HANDLER
+# ==========================================
+
+def lambda_handler(event, context):
+
+    # HTTP METHOD
+    method = (
+        event.get("requestContext", {})
+        .get("http", {})
+        .get("method")
+        or event.get("httpMethod", "GET")
+    ).upper()
+
+    # CORS PREFLIGHT
+    if method == "OPTIONS":
+
+        return {
+            "statusCode": 200,
+            "headers": HEADERS,
+            "body": ""
+        }
+
+    # API KEY CHECK
+    if not API_KEY:
+
+        return {
+            "statusCode": 500,
+            "headers": HEADERS,
+            "body": json.dumps({
+                "error": "OpenWeatherMap API key is missing."
+            })
+        }
+
+    # GET CITY NAME
+    query_params = (
+        event.get("queryStringParameters") or {}
+    )
+
+    city = (
+        query_params.get("city") or ""
+    ).strip()
+
+    if not city:
+
+        return {
+            "statusCode": 400,
+            "headers": HEADERS,
+            "body": json.dumps({
+                "error": "Please enter a city name."
+            })
+        }
+
+    try:
+
+        result = get_weather(city)
+
+        return {
+            "statusCode": 200,
+            "headers": HEADERS,
+            "body": json.dumps(result)
+        }
+
+    except ValueError as error:
+
+        if str(error) == "CITY_NOT_FOUND":
+
+            return {
+                "statusCode": 404,
+                "headers": HEADERS,
+                "body": json.dumps({
+                    "error": "City not found. Please check the spelling."
+                })
+            }
+
+        raise
+
+    except Exception as error:
+
+        print("WeatherNow error:", str(error))
+
+        return {
+            "statusCode": 502,
+            "headers": HEADERS,
+            "body": json.dumps({
+                "error": "Weather service is temporarily unavailable."
+            })
+        }
