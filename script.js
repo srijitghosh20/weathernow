@@ -240,18 +240,19 @@
     setText('#pressure-note', c.pressureHpa < 1009 ? 'Below average' : c.pressureHpa > 1017 ? 'Above average' : 'Near average');
 
     const uvMarker = $('#uv-marker');
-    if (c.uv === null || c.uv === undefined) {
+    if (c.uv === null || c.uv === undefined || Number.isNaN(Number(c.uv))) {
       setText('#uv', '--');
       setText('#uv-level', 'Unavailable');
-      setText('#uv-note', 'UV index is not provided by the current weather endpoint');
+      setText('#uv-note', 'UV index is temporarily unavailable');
       uvMarker.hidden = true;
     } else {
-      const uv = uvInfo(c.uv);
-      setText('#uv', c.uv);
+      const uvVal = Math.max(0, Number(c.uv));
+      const uv = uvInfo(uvVal);
+      setText('#uv', uvVal.toFixed(1).replace(/\.0$/, ''));
       setText('#uv-level', uv.level);
       setText('#uv-note', uv.advice);
       uvMarker.hidden = false;
-      uvMarker.style.left = `${clamp(c.uv / 11 * 100, 0, 100)}%`;
+      uvMarker.style.left = `${clamp(uvVal / 11 * 100, 0, 100)}%`;
     }
 
     if (w.sunrise && w.sunset) {
@@ -388,6 +389,7 @@
     renderHighlights(w);
     renderWeatherAlert(w);
     renderRecentCities();
+    requestAnimationFrame(updateArrows);
   }
 
   /* ================================================================
@@ -692,8 +694,9 @@
       link.addEventListener('click', (e) => {
         if ($('#forecast').hidden) {
           e.preventDefault();
-          input.focus();
+          showError('Search a location first', 'Enter any city or town above, or click Use my location to view the forecast.');
           $('#home').scrollIntoView({ block: 'start' });
+          input.focus();
         }
       });
     });

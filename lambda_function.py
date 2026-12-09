@@ -18,6 +18,7 @@ ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "*").strip()
 CURRENT_URL = "https://api.openweathermap.org/data/2.5/weather"
 FORECAST_URL = "https://api.openweathermap.org/data/2.5/forecast"
 GEO_URL = "https://api.openweathermap.org/geo/1.0/direct"
+UV_URL = "https://api.open-meteo.com/v1/forecast"
 
 CITY_PATTERN = re.compile(r"^[\w\s,.'-]{1,80}$", re.UNICODE)
 
@@ -124,6 +125,33 @@ def geocode_place(query):
         "state": top.get("state") or "",
         "country": top.get("country") or "",
     }
+
+
+
+def fetch_uv_index(lat, lon):
+    """Fetch live UV index from Open-Meteo by coordinates; returns None on failure."""
+    if lat is None or lon is None:
+        return None
+    params = urllib.parse.urlencode({
+        "latitude": round(float(lat), 4),
+        "longitude": round(float(lon), 4),
+        "current": "uv_index",
+        "timezone": "auto",
+    })
+    request = urllib.request.Request(
+        f"{UV_URL}?{params}",
+        headers={"User-Agent": "WeatherNow/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=4) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        uv = data.get("current", {}).get("uv_index")
+        if uv is None:
+            return None
+        return round(float(uv), 1)
+    except Exception as error:
+        print("UV lookup skipped:", str(error))
+        return None
 
 
 # ==========================================
@@ -320,8 +348,13 @@ def get_weather(city=None, lat=None, lon=None):
     """Fetch current conditions and 5-day forecast by city/place name or coordinates."""
     geo_meta = None
 
+    uv_value = None
+
     if lat is not None and lon is not None:
-        current_data, forecast_data = fetch_weather_pair({"lat": lat, "lon": lon})
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            uv_future = pool.submit(fetch_uv_index, lat, lon)
+            current_data, forecast_data = fetch_weather_pair({"lat": lat, "lon": lon})
+            uv_value = uv_future.result()
     else:
         try:
             current_data, forecast_data = fetch_weather_pair({"q": city})
@@ -330,16 +363,22 @@ def get_weather(city=None, lat=None, lon=None):
                 raise
             # Fallback to OpenWeatherMap Geocoding so smaller towns and localities resolve cleanly
             geo_meta = geocode_place(city)
-            current_data, forecast_data = fetch_weather_pair({
-                "lat": geo_meta["lat"],
-                "lon": geo_meta["lon"],
-            })
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                uv_future = pool.submit(fetch_uv_index, geo_meta["lat"], geo_meta["lon"])
+                current_data, forecast_data = fetch_weather_pair({
+                    "lat": geo_meta["lat"],
+                    "lon": geo_meta["lon"],
+                })
+                uv_value = uv_future.result()
 
     current = current_data["main"]
     wind = current_data.get("wind", {})
     weather = current_data["weather"][0]
     system = current_data.get("sys", {})
     coord = current_data.get("coord", {})
+
+    if uv_value is None and coord.get("lat") is not None and coord.get("lon") is not None:
+        uv_value = fetch_uv_index(coord["lat"], coord["lon"])
 
     city_name = (geo_meta["name"] if geo_meta else None) or current_data.get("name") or city or "Selected location"
     country_code = (geo_meta["country"] if geo_meta else None) or system.get("country", "")
@@ -372,7 +411,7 @@ def get_weather(city=None, lat=None, lon=None):
         "windDeg": int(wind.get("deg", 0)),
         "visibilityKm": round(float(current_data["visibility"]) / 1000, 1) if "visibility" in current_data else None,
         "pressureHpa": int(current["pressure"]),
-        "uv": None,
+        "uv": uv_value,
     }
 
     forecast_items = forecast_data.get("list", [])

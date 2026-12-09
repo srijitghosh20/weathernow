@@ -1,96 +1,200 @@
-# WeatherNow AWS Management Console Deployment Guide (No IaC)
+# WeatherNow: Step-by-Step AWS Management Console Deployment Guide (No SSL Certificate)
 
-This guide walks you through deploying **WeatherNow** using only the **AWS Management Console** (no CloudFormation, no CLI, no IaC tools).
+This guide explains **every click and exact configuration value** to host **WeatherNow** on AWS using only the **AWS Management Console**, **Amazon S3**, **Amazon API Gateway**, and **AWS Lambda** (without any custom SSL certificate or ACM setup).
 
-## Architecture Overview
-
-- **Frontend Hosting:** Private Amazon S3 bucket + Amazon CloudFront (HTTPS, Free Tier friendly)
-- **Backend API:** Amazon API Gateway (HTTP API, `GET /api/weather?city=...`) + AWS Lambda (`lambda_function.py`, Python 3.12, 128 MB)
-- **Secrets:** `OPENWEATHER_API_KEY` stored encrypted at rest in Lambda environment variables (no extra monthly cost)
-- **Custom Domain + SSL:** AWS Certificate Manager (ACM) in `us-east-1` attached to CloudFront
+> Architecture visual: see [`architecture-diagram.png`](architecture-diagram.png) in this folder.
 
 ---
 
-## Step 1: Get Your OpenWeatherMap API Key
+## Architecture Summary
 
-1. Sign in or create a free account at [OpenWeatherMap](https://openweathermap.org/api).
-2. Open **API keys** and copy your key (brand-new keys can take 10 to 30 minutes to activate).
-3. Keep this key secret. Never put it in `index.html`, `config.js`, or `script.js`.
+1. **Frontend (Amazon S3 Static Website Hosting):** Serves `index.html`, `style.css`, `script.js`, `config.js`, `privacy.html`, `terms.html`, `favicon.svg`, and `favicon.ico` over HTTP.
+2. **Backend API (Amazon API Gateway HTTP API):** Exposes `GET /api/weather` over HTTPS with CORS and rate throttling.
+3. **Serverless Compute (AWS Lambda):** Runs `lambda_function.py` (Python 3.12), reads `OPENWEATHER_API_KEY` from encrypted Lambda environment variables, queries OpenWeatherMap (Current, 5-Day Forecast, and Geocoding fallback), computes 48-hour alerts, and returns formatted JSON.
+4. **Monitoring & Permissions (IAM + CloudWatch):** Least-privilege `AWSLambdaBasicExecutionRole` and 14-day log retention.
 
 ---
 
-## Step 2: Create and Test the AWS Lambda Function
+## Step 1: Prepare Your OpenWeatherMap API Key
 
-1. Open the **AWS Lambda** console in your preferred AWS Region (for example `ap-south-1` or `us-east-1`).
-2. Click **Create function** -> **Author from scratch**:
+1. Sign in at [OpenWeatherMap](https://openweathermap.org/api) and open **My API Keys**.
+2. Create a fresh API key (or copy an active key). New keys can take **10 to 30 minutes** to activate.
+3. **Never** paste your API key into `index.html`, `script.js`, `config.js`, or upload a `.env` file to S3 or GitHub.
+
+---
+
+## Step 2: Create and Configure the AWS Lambda Function
+
+1. Sign in to the **AWS Management Console**.
+2. In the top-right region selector, choose the region closest to your users, for example **`Asia Pacific (Mumbai) ap-south-1`** or **`US East (N. Virginia) us-east-1`**.
+   > Remember this region! Create API Gateway and S3 in the **same region**.
+3. Open **Lambda** -> click **Create function**.
+4. Select **Author from scratch** and enter:
    - **Function name:** `weathernow-fetcher`
    - **Runtime:** `Python 3.12` (or `Python 3.13`)
    - **Architecture:** `x86_64`
-   - Click **Create function**.
-3. Upload the backend code:
-   - In the **Code** tab, click **Upload from** -> **.zip file**.
-   - Select `lambda_function.zip` from your project folder and click **Save**.
-4. Adjust timeout:
-   - Go to **Configuration** -> **General configuration** -> **Edit**.
-   - Set **Timeout** to `15 sec` (keep Memory at `128 MB`) and click **Save**.
-5. Add environment variables:
-   - Go to **Configuration** -> **Environment variables** -> **Edit** -> **Add environment variable**:
-     - Key: `OPENWEATHER_API_KEY` | Value: *your OpenWeatherMap API key*
-     - Key: `ALLOWED_ORIGIN` | Value: `*` *(temporarily for testing; you will change this to `https://your-custom-domain` in Step 8)*
-   - Click **Save**.
-6. Test Lambda directly:
-   - Open the **Test** tab -> **Create new event** -> paste:
-     ```json
-     {
-       "requestContext": { "http": { "method": "GET" } },
-       "queryStringParameters": { "city": "Kolkata" }
-     }
-     ```
-   - Click **Test** and verify `"statusCode": 200` with live Kolkata weather JSON.
-7. *(Recommended Free-Tier housekeeping)*: Open **CloudWatch -> Log groups -> `/aws/lambda/weathernow-fetcher` -> Actions -> Edit retention setting** and set **14 days** so old logs do not accumulate.
+   - **Permissions -> Execution role:** `Create a new role with basic Lambda permissions`
+5. Click **Create function**.
+
+### 2A. Upload Backend Code
+1. Go to the **Code** tab.
+2. Click **Upload from** -> **.zip file**.
+3. Click **Upload**, select **`lambda_function.zip`** from your `WeatherNow` folder, and click **Save**.
+4. Scroll down to **Runtime settings** and verify:
+   - **Handler:** `lambda_function.lambda_handler`
+   *(If it says anything else, click **Edit**, set it to `lambda_function.lambda_handler`, and click **Save**.)*
+
+### 2B. Configure Memory & Timeout
+1. Go to the **Configuration** tab -> **General configuration** -> click **Edit**.
+2. Set:
+   - **Memory:** `128 MB`
+   - **Ephemeral storage:** `512 MB` (default)
+   - **Timeout:** `0 min` `15 sec`
+3. Click **Save**.
+
+### 2C. Set Environment Variables (Securing Your API Key)
+1. In **Configuration** -> **Environment variables** -> click **Edit**.
+2. Click **Add environment variable** twice and enter:
+   - Key: `OPENWEATHER_API_KEY` | Value: *(paste your OpenWeatherMap API key)*
+   - Key: `ALLOWED_ORIGIN` | Value: `*` *(temporary for initial testing; you will change this to your S3 website URL in Step 5)*
+3. Click **Save**.
+
+### 2D. Test Lambda Directly
+1. Go to the **Test** tab -> select **Create new event**.
+2. **Event name:** `TestDurgapur`
+3. **Event JSON:** replace everything with:
+   ```json
+   {
+     "requestContext": { "http": { "method": "GET" } },
+     "queryStringParameters": { "city": "Durgapur" }
+   }
+   ```
+4. Click **Save**, then click **Test**.
+5. Expand **Execution result** and verify:
+   - `"statusCode": 200`
+   - `"body"` contains live JSON weather data for `Durgapur`.
+6. *(Optional Free-Tier housekeeping)*: Open **CloudWatch** -> **Log groups** -> `/aws/lambda/weathernow-fetcher` -> **Actions** -> **Edit retention setting** -> **`14 days (2 weeks)`** -> **Save**.
 
 ---
 
-## Step 3: Create the API Gateway HTTP API
+## Step 3: Create and Configure Amazon API Gateway (HTTP API)
 
-1. Open the **Amazon API Gateway** console in the **same region** as your Lambda function.
-2. Click **Create API** -> under **HTTP API**, click **Build**.
-3. Under **Integrations**, click **Add integration**:
+1. Open **API Gateway** in the **same AWS region** as your Lambda function.
+2. Click **Create API**.
+3. Find **HTTP API** (not REST API) and click **Build**.
+
+### 3A. Add Lambda Integration
+1. Under **Integrations**, click **Add integration**:
    - **Integration type:** `Lambda`
+   - **AWS Region:** *(your region, e.g. `ap-south-1`)*
    - **Lambda function:** `weathernow-fetcher`
-   - **API name:** `weathernow-api`
-   - Click **Next**.
-4. Under **Configure routes**:
+2. **API name:** `weathernow-api`
+3. Click **Next**.
+
+### 3B. Configure Route
+1. Set:
    - **Method:** `GET`
    - **Resource path:** `/api/weather`
    - **Integration target:** `weathernow-fetcher`
-   - Click **Next**.
-5. Under **Configure stages**:
-   - Leave Stage name as `$default` with **Auto-deploy** enabled.
-   - Click **Next** -> **Create**.
-6. Configure **CORS**:
-   - In the left menu under **Develop**, click **CORS** -> **Configure**:
-     - **Access-Control-Allow-Origin:** `*` during initial testing (replace with `https://your-custom-domain` in Step 8).
-     - **Access-Control-Allow-Headers:** `content-type`, `accept`
-     - **Access-Control-Allow-Methods:** `GET`, `OPTIONS`
-   - Click **Save**.
-7. Configure **Rate Throttling** (protects your OpenWeatherMap free-tier quota):
-   - In the left menu under **Protect**, click **Throttling** -> select `$default` stage -> **Edit**.
-   - Set **Rate limit** to `10` (requests/second) and **Burst limit** to `20`, then **Save**.
-8. Test the API Gateway endpoint:
-   - Copy the **Invoke URL** from the API overview page (e.g. `https://abc123def.execute-api.ap-south-1.amazonaws.com`).
-   - Open `https://abc123def.execute-api.ap-south-1.amazonaws.com/api/weather?city=London` in your browser and confirm live JSON returns.
-   - Test `...?city=NotARealCityXYZ` and confirm HTTP 404 JSON (`{"error": "City not found. Please check the spelling."}`).
+2. Click **Next**.
+
+### 3C. Configure Stage
+1. Keep:
+   - **Stage name:** `$default`
+   - **Auto-deploy:** `Enabled` (toggle ON)
+2. Click **Next**, review the summary, and click **Create**.
+
+### 3D. Configure CORS
+1. In the left sidebar under **Develop**, click **CORS**.
+2. Click **Configure** and enter:
+   - **Access-Control-Allow-Origin:** `*` *(temporary for testing; update to your S3 website URL in Step 5)*
+   - **Access-Control-Allow-Headers:** type `content-type` (press Add) and `accept` (press Add)
+   - **Access-Control-Allow-Methods:** check **`GET`** and **`OPTIONS`**
+   - **Max-Age:** `3600`
+3. Click **Save**.
+
+### 3E. Configure Rate Throttling (Protects OpenWeatherMap Quota)
+1. In the left sidebar under **Protect**, click **Throttling**.
+2. Select stage **`$default`** and click **Edit** (or select the `GET /api/weather` route):
+   - **Rate limit:** `10` (requests per second)
+   - **Burst limit:** `20`
+3. Click **Save**.
+
+### 3F. Copy & Test Your Invoke URL
+1. In the left sidebar, click **weathernow-api** (top overview) and copy the **Invoke URL**, for example:
+   ```text
+   https://abc123def4.execute-api.ap-south-1.amazonaws.com
+   ```
+2. Test it directly in your browser:
+   - `https://abc123def4.execute-api.ap-south-1.amazonaws.com/api/weather?city=Durgapur` -> should display live JSON.
+   - `https://abc123def4.execute-api.ap-south-1.amazonaws.com/api/weather?city=InvalidCityXYZ999` -> should return `{"error": "Place not found. Check the spelling or include a country code."}`.
 
 ---
 
-## Step 4: Create a Private S3 Bucket and Upload Frontend Files
+## Step 4: Host the Frontend on Amazon S3 (Static Website Hosting)
 
-1. Open the **Amazon S3** console and click **Create bucket**.
-2. Enter a globally unique bucket name (for example `weathernow-frontend-yourname`).
-3. Keep **Block all public access** **checked** (CloudFront will read the bucket securely via Origin Access Control).
+### 4A. Point `config.js` to Your API Gateway Invoke URL
+1. Open **`config.js`** in your `WeatherNow` folder with any text editor (like Notepad or VS Code).
+2. Replace `'/api/weather'` with your full API Gateway Invoke URL + `/api/weather`:
+   ```javascript
+   window.WEATHERNOW_CONFIG = {
+     apiUrl: 'https://abc123def4.execute-api.ap-south-1.amazonaws.com/api/weather',
+   };
+   ```
+   *(Replace `abc123def4.execute-api.ap-south-1.amazonaws.com` with your own Invoke URL from Step 3F, with no trailing slash.)*
+3. Save `config.js`.
+
+### 4B. Create the S3 Bucket
+1. Open **Amazon S3** in the **same AWS region**.
+2. Click **Create bucket**.
+3. Configure:
+   - **Bucket type:** `General purpose`
+   - **Bucket name:** a globally unique lowercase name (for example `weathernow-srijit-2026`)
+   - **Object Ownership:** `ACLs disabled (recommended)`
+   - **Block Public Access settings for this bucket:**
+     - **Uncheck** `Block all public access`
+     - Check the yellow warning acknowledgment box: *I acknowledge that the current settings might result in this bucket and the objects within becoming public.*
+   - **Bucket Versioning:** `Disable`
+   - **Default encryption:** `Server-side encryption with Amazon S3 managed keys (SSE-S3)`
 4. Click **Create bucket**.
-5. Open the bucket -> click **Upload** -> **Add files** and upload only these 8 frontend files:
+
+### 4C. Enable Static Website Hosting
+1. Open your newly created bucket.
+2. Go to the **Properties** tab and scroll all the way to the bottom to **Static website hosting**.
+3. Click **Edit**:
+   - **Static website hosting:** `Enable`
+   - **Hosting type:** `Host a static website`
+   - **Index document:** `index.html`
+   - **Error document:** `index.html`
+4. Click **Save changes**.
+5. Scroll back to **Static website hosting** and copy your **Bucket website endpoint**, for example:
+   ```text
+   http://weathernow-srijit-2026.s3-website.ap-south-1.amazonaws.com
+   ```
+   *(Keep this exact `http://...` URL with no trailing slash for Step 5.)*
+
+### 4D. Add Public Read Bucket Policy
+1. Go to the **Permissions** tab -> scroll to **Bucket policy** -> click **Edit**.
+2. Paste the following JSON, replacing **`YOUR-BUCKET-NAME`** with your exact bucket name:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "PublicReadGetObject",
+         "Effect": "Allow",
+         "Principal": "*",
+         "Action": "s3:GetObject",
+         "Resource": "arn:aws:s3:::YOUR-BUCKET-NAME/*"
+       }
+     ]
+   }
+   ```
+3. Click **Save changes**.
+
+### 4E. Upload Only the 8 Frontend Files
+1. Go to the **Objects** tab -> click **Upload** -> **Add files**.
+2. Select **only** these 8 files from your `WeatherNow` folder:
    - `index.html`
    - `style.css`
    - `script.js`
@@ -99,84 +203,51 @@ This guide walks you through deploying **WeatherNow** using only the **AWS Manag
    - `terms.html`
    - `favicon.svg`
    - `favicon.ico`
-   *(Do **not** upload `lambda_function.py`, `lambda_function.zip`, `lamda.py.txt`, `local_server.py`, `README.md`, `RUN_LOCALLY.md`, or `DEPLOYMENT.md` to the website bucket.)*
+   *(Do **not** upload `lambda_function.py`, `lambda_function.zip`, `lamda.py.txt`, `local_server.py`, `.env.example`, `.gitignore`, `README.md`, `RUN_LOCALLY.md`, `DEPLOYMENT.md`, `AWS_DEPLOYMENT_STEP_BY_STEP.md`, or `architecture-diagram.png`.)*
+3. Click **Upload** and wait for `Upload succeeded`.
 
 ---
 
-## Step 5: Request a Free SSL Certificate in `us-east-1`
+## Step 5: Lock Down CORS to Your S3 Website URL
 
-> **Important:** CloudFront requires SSL certificates to be created in **US East (N. Virginia) `us-east-1`**, regardless of where your S3 bucket or Lambda lives.
+Replace the temporary `*` origin with your exact S3 website URL so only your website is allowed in browser CORS:
 
-1. Switch the top-right AWS region selector to **US East (N. Virginia) `us-east-1`**.
-2. Open **AWS Certificate Manager (ACM)** -> click **Request** -> **Request a public certificate** -> **Next**.
-3. Under **Domain names**, enter your custom domain (for example `weather.yourdomain.com`).
-4. Select **DNS validation** and click **Request**.
-5. Click the newly created certificate, copy the **CNAME name** and **CNAME value**, and add that CNAME record in your DNS provider (Route 53, Cloudflare, Namecheap, GoDaddy, etc.).
-6. Wait until the certificate status becomes **Issued**.
-
----
-
-## Step 6: Create the CloudFront Distribution and Connect Custom Domain
-
-1. Open the **Amazon CloudFront** console and click **Create distribution**.
-2. **Origin (S3 Frontend):**
-   - **Origin domain:** choose your S3 bucket (`<bucket-name>.s3.<region>.amazonaws.com`).
-   - **Origin access:** select **Origin access control settings (recommended)** -> click **Create new OAC** -> **Create**.
-3. **Default cache behavior:**
-   - **Viewer protocol policy:** `Redirect HTTP to HTTPS`
-   - **Allowed HTTP methods:** `GET, HEAD`
-   - **Cache policy:** `CachingOptimized`
-4. **Web Application Firewall (WAF):** choose **Do not enable security protections** (avoids extra monthly WAF charges).
-5. **Settings:**
-   - **Price class:** `Use only North America and Europe` (lowest cost) or `Use all edge locations` if needed.
-   - **Alternate domain name (CNAME):** add your custom domain (for example `weather.yourdomain.com`).
-   - **Custom SSL certificate:** select your `Issued` ACM certificate from Step 5.
-   - **Default root object:** `index.html`
-6. Click **Create distribution**.
-7. **Apply the S3 Bucket Policy (Required):**
-   - In the yellow banner at the top of the new distribution, click **Copy policy**.
-   - Open **S3 -> your bucket -> Permissions -> Bucket policy -> Edit**, paste the policy, and click **Save changes**.
-8. **Route `/api/*` through CloudFront to API Gateway (Recommended):**
-   - Open your CloudFront distribution -> **Origins** tab -> **Create origin**:
-     - **Origin domain:** paste your API Gateway domain **without** `https://` (for example `abc123def.execute-api.ap-south-1.amazonaws.com`).
-     - **Protocol:** `HTTPS only` (TLSv1.2).
-     - Click **Create origin**.
-   - Open the **Behaviors** tab -> **Create behavior**:
-     - **Path pattern:** `/api/*`
-     - **Origin and origin groups:** choose the API Gateway origin you just created.
-     - **Viewer protocol policy:** `Redirect HTTP to HTTPS`
-     - **Allowed HTTP methods:** `GET, HEAD, OPTIONS`
-     - **Cache policy:** Click **Create cache policy** (`weathernow-api-cache`, Min TTL `0`, Default TTL `180`, Max TTL `300`, Query strings -> **Include specified query strings** -> `city`), then select it here. *(Or choose `CachingDisabled` if you prefer no caching.)*
-     - **Origin request policy:** select **`AllViewerExceptHostHeader`** *(important so CloudFront does not overwrite API Gateway's Host header)*.
-     - Click **Create behavior**.
-
-   *(Alternative if you skip step 8: Edit `config.js` to put your full API Gateway invoke URL `https://abc123def.execute-api.<region>.amazonaws.com/api/weather` into `apiUrl`, re-upload `config.js` to S3, and run a CloudFront invalidation for `/*`.)*
+1. **Update Lambda:**
+   - Open **Lambda -> `weathernow-fetcher` -> Configuration -> Environment variables -> Edit**.
+   - Change `ALLOWED_ORIGIN` from `*` to your exact S3 website endpoint (no trailing slash), for example:
+     `http://weathernow-srijit-2026.s3-website.ap-south-1.amazonaws.com`
+   - Click **Save**.
+2. **Update API Gateway:**
+   - Open **API Gateway -> `weathernow-api` -> CORS -> Configure**.
+   - Remove `*` from **Access-Control-Allow-Origin** and add your exact S3 website endpoint:
+     `http://weathernow-srijit-2026.s3-website.ap-south-1.amazonaws.com`
+   - Click **Save**.
 
 ---
 
-## Step 7: Connect Your Custom Domain DNS
+## Step 6: End-to-End Verification Checklist
 
-1. Copy the CloudFront **Distribution domain name** (for example `d1234abcd.cloudfront.net`).
-2. In your DNS provider:
-   - **Subdomain (e.g. `weather.yourdomain.com`):** create a **CNAME** record pointing to `d1234abcd.cloudfront.net`.
-   - **Root domain (e.g. `yourdomain.com`):** use a **Route 53 A (Alias)** record pointing to the CloudFront distribution (or CNAME flattening in Cloudflare).
+Open your S3 **Bucket website endpoint** (`http://<bucket>.s3-website.<region>.amazonaws.com`) in a browser and check:
+
+1. **Favicon & Layout:** Browser tab displays the WeatherNow icon, and page loads with zero broken styles.
+2. **Place Search:** Search for `Durgapur`, `Siliguri`, `Paris`, or `Austin, US`:
+   - Current temperature, humidity, wind, visibility, pressure, sunrise/sunset, 24-hour strip, 5-day forecast, and weather highlights populate with live values.
+3. **Alerts Popup:** Click the bottom-right alert button (`No alert` or `Alert`) and verify the 48-hour outlook opens and dismisses cleanly.
+4. **Error Handling:** Search `InvalidCityXYZ999` and verify a clear error banner appears without breaking the page.
+5. **Unit Toggle:** Switch between **°C** and **°F** and verify values convert accurately.
+6. **Legal Pages:** Click **Privacy Policy** (`privacy.html`) and **Terms and Conditions** (`terms.html`) from the footer and confirm both load cleanly.
+7. **Browser DevTools (`F12` -> Console & Network):** Confirm zero CORS errors and zero 404 errors.
+
+> **Note on "Use my location":** Modern browsers block GPS/Geolocation on plain `http://` pages (S3 Static Website Hosting is HTTP-only). Searching any city, town, or locality by name works 100% over HTTP. If you ever want free HTTPS without buying or configuring an SSL certificate, you can place **Amazon CloudFront** in front of your S3 bucket using its built-in **Default CloudFront Certificate (`https://dxxxx.cloudfront.net`)** and update `ALLOWED_ORIGIN` to that `https://dxxxx.cloudfront.net` URL.
 
 ---
 
-## Step 8: Lock Down CORS & Final Pre-Launch Check
+## Troubleshooting
 
-1. **Lock down CORS to your custom domain:**
-   - In **AWS Lambda -> `weathernow-fetcher` -> Configuration -> Environment variables**, update `ALLOWED_ORIGIN` from `*` to `https://your-custom-domain`.
-   - In **API Gateway -> `weathernow-api` -> CORS**, update `Access-Control-Allow-Origin` from `*` to `https://your-custom-domain` and save.
-2. **Verify everything live on `https://your-custom-domain`:**
-   - Valid HTTPS padlock for your custom domain.
-   - Favicon displays in the browser tab.
-   - Initial weather loads for Kolkata with real conditions, hourly temperatures, 5-day forecast, and alert button.
-   - Searching another city worldwide (e.g. `Tokyo`, `Paris`, `London, UK`) updates all cards, city-local time, and 48-hour alerts.
-   - Invalid city search shows a clear error while keeping the last valid city on screen.
-   - `°C` / `°F` toggle updates temperatures properly.
-   - **Privacy Policy** (`privacy.html`) and **Terms and Conditions** (`terms.html`) load cleanly from the footer.
-
-## Updating Frontend Files Later
-
-Whenever you edit `index.html`, `style.css`, `script.js`, or `config.js`, upload the updated file to your S3 bucket and create a CloudFront invalidation (`CloudFront -> your distribution -> Invalidations -> Create invalidation -> /*`).
+| Symptom | Likely Cause | Fix |
+|---|---|---|
+| Browser Console shows `CORS policy: No 'Access-Control-Allow-Origin'` | `ALLOWED_ORIGIN` or API Gateway CORS URL has a trailing `/`, uses `https://` instead of `http://`, or still says something else | Set both Lambda `ALLOWED_ORIGIN` and API Gateway CORS to exact `http://<bucket>.s3-website.<region>.amazonaws.com` with no trailing slash |
+| API returns `500` (`Weather API key is not configured`) | `OPENWEATHER_API_KEY` is missing or blank in Lambda | Check Lambda -> Configuration -> Environment variables |
+| API returns `502` (`Weather service is temporarily unavailable`) | OpenWeatherMap key is new/inactive or invalid | Wait 10 to 30 minutes for a new key to activate, or check CloudWatch Logs under `/aws/lambda/weathernow-fetcher` |
+| S3 URL shows `403 Forbidden` | Block Public Access is still ON or Bucket Policy has wrong bucket name | Uncheck Block Public Access and verify `"Resource": "arn:aws:s3:::YOUR-BUCKET-NAME/*"` |
+| Website shows old JS/CSS after editing a file | Browser cache | Hard-refresh (`Ctrl + Shift + R`) after re-uploading the file to S3 |

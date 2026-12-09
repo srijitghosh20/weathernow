@@ -1,4 +1,4 @@
-import functools
+﻿import functools
 import http.server
 import os
 import socketserver
@@ -55,7 +55,7 @@ class WeatherNowHandler(http.server.SimpleHTTPRequestHandler):
 
 
 class ReusableTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
-    allow_reuse_address = True
+    allow_reuse_address = False
     daemon_threads = True
 
 
@@ -65,3 +65,4 @@ if __name__ == "__main__":
     with ReusableTCPServer(("127.0.0.1", port), handler) as httpd:
         print(f"WeatherNow local server running at http://127.0.0.1:{port}", flush=True)
         httpd.serve_forever()
+

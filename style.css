@@ -313,6 +313,7 @@ body {
 .legal-content a { color: var(--cyan); text-decoration: underline; text-underline-offset: 3px; }
 .legal-back { display: inline-flex; align-items: center; gap: .45rem; margin-bottom: 1.5rem; padding: .55rem .95rem; border-radius: .65rem; border: 1px solid var(--line); background: rgba(255, 255, 255, .04); color: var(--ink); font-size: .9rem; font-weight: 600; transition: background-color .2s; }
 .legal-back:hover { background: rgba(255, 255, 255, .1); }
+@media (max-width: 479px) { .legal-header nav { gap: .35rem; } .legal-header img { width: 1.75rem; height: 1.75rem; } .legal-header .text-lg { font-size: 1rem !important; } .legal-header .nav-link { padding: .4rem .45rem; font-size: .82rem; } }
 }
 
 /* =====================================================================
